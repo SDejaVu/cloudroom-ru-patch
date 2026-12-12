@@ -49,7 +49,9 @@ Start-Sleep -Seconds 3
 $tmp = Join-Path $env:TEMP ('cloudroom-ru-' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $tmp | Out-Null
 Write-Host "Extracting app.asar to $tmp ..."
-& $asarTool.Source extract $asar $tmp 2>$null | Out-Null
+# asar exits non-zero when an entry lives in app.asar.unpacked; the files we
+# need are still written, and the unpacked tree is merged below.
+cmd /c "asar extract ""$asar"" ""$tmp"" 1>nul 2>nul"
 if (-not (Test-Path (Join-Path $tmp 'package.json'))) { Fail "Extraction failed." }
 
 if (Test-Path $unpacked) {
@@ -87,8 +89,11 @@ if ($changed -eq 0) { Fail "No strings replaced. The app version may differ from
 Write-Host "Patched $changed bundles, removed $brRemoved precompressed copies."
 
 Write-Host "Switching the app to the patched directory..."
+if (Test-Path $appTree) { Remove-Item $appTree -Recurse -Force }
 Copy-Item $tmp $appTree -Recurse -Force
-Move-Item $asar (Join-Path $resources 'app.asar.disabled') -Force
+$disabled = Join-Path $resources 'app.asar.disabled'
+if (Test-Path $disabled) { Remove-Item $disabled -Force }
+Move-Item $asar $disabled -Force
 
 Write-Host "Clearing Chromium cache..."
 foreach ($profile in @((Join-Path $env:APPDATA 'Cloudroom'), (Join-Path $env:APPDATA 'cloudroom'))) {
