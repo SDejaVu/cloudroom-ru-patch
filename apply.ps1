@@ -25,6 +25,7 @@ function Fail($message) {
 if (-not (Test-Path $AppDir)) { Fail "Cloudroom not found at $AppDir. Pass -AppDir." }
 $resources = Join-Path $AppDir 'resources'
 $asar = Join-Path $resources 'app.asar'
+$disabled = Join-Path $resources 'app.asar.disabled'
 $unpacked = Join-Path $resources 'app.asar.unpacked'
 $appTree = Join-Path $resources 'app'
 if (-not (Test-Path $dictPath)) { Fail "Dictionary not found: $dictPath" }
@@ -34,12 +35,15 @@ if (-not $asarTool) {
   Fail "asar CLI is missing. Install it once: npm install -g @electron/asar"
 }
 
-# Already patched: refresh the tree from the packed asar if the original is kept.
+# Already patched: re-apply from the kept original asar.
+$alreadyPatched = $false
 if (-not (Test-Path $asar)) {
-  if (Test-Path (Join-Path $resources 'app.asar.disabled')) {
-    Fail "App is already patched and the original asar is disabled. Run revert.ps1 first."
+  if (Test-Path $disabled) {
+    $asar = $disabled
+    $alreadyPatched = $true
+  } else {
+    Fail "app.asar not found in $resources"
   }
-  Fail "app.asar not found in $resources"
 }
 
 Write-Host "Stopping Cloudroom..."
@@ -59,30 +63,45 @@ if (Test-Path $unpacked) {
   Copy-Item (Join-Path $unpacked '*') $tmp -Recurse -Force
 }
 
-$dict = [IO.File]::ReadAllText($dictPath, [Text.Encoding]::UTF8) | ConvertFrom-Json
-$pairs = @()
-foreach ($p in $dict.PSObject.Properties) { $pairs += ,@($p.Name, $p.Value) }
+$map = [System.Collections.Hashtable]::new([System.StringComparer]::Ordinal)
+$dictPaths = @($dictPath, (Join-Path $scriptDir 'strings\ru.case.json'))
+foreach ($path in $dictPaths) {
+  if (-not (Test-Path $path)) { continue }
+  $dict = [IO.File]::ReadAllText($path, [Text.Encoding]::UTF8) | ConvertFrom-Json
+  foreach ($p in $dict.PSObject.Properties) { $map[$p.Name] = [string]$p.Value }
+}
+$alternation = ($map.Keys | Sort-Object Length -Descending | ForEach-Object { [regex]::Escape($_) }) -join '|'
+# One pass per file: a quoted dictionary key, replaced with its translation.
+$pattern = New-Object System.Text.RegularExpressions.Regex ('(["' + [char]39 + '`])(' + $alternation + ')\1')
+$evaluator = [System.Text.RegularExpressions.MatchEvaluator] {
+  param($m)
+  $key = $m.Groups[2].Value
+  if ($map.ContainsKey($key)) { return $m.Groups[1].Value + $map[$key] + $m.Groups[1].Value }
+  return $m.Value
+}
 
 $assets = Join-Path $tmp 'node_modules\room-runtime\app\dist\assets'
 if (-not (Test-Path $assets)) { Fail "Renderer assets not found in the asar." }
 
 $changed = 0
 $brRemoved = 0
-foreach ($file in Get-ChildItem $assets -File -Filter *.js) {
+function Patch-One([System.IO.FileInfo]$file) {
   $text = [IO.File]::ReadAllText($file.FullName, [Text.Encoding]::UTF8)
   $original = $text
-  foreach ($pair in $pairs) {
-    foreach ($quote in @([char]34, [char]39, [char]96)) {
-      $needle = [string]$quote + $pair[0] + [string]$quote
-      $replacement = [string]$quote + $pair[1] + [string]$quote
-      $text = $text.Replace($needle, $replacement)
-    }
-  }
-  if ($text -eq $original) { continue }
+  $text = $pattern.Replace($text, $evaluator)
+  if ($text -eq $original) { return }
   [IO.File]::WriteAllText($file.FullName, $text, $utf8)
-  $br = Join-Path $assets ($file.Name + '.br')
-  if (Test-Path $br) { Remove-Item $br -Force; $brRemoved++ }
-  $changed++
+  $br = Join-Path $file.DirectoryName ($file.Name + '.br')
+  if (Test-Path $br) { Remove-Item $br -Force; $script:brRemoved++ }
+  $script:changed++
+}
+
+foreach ($file in Get-ChildItem $assets -File -Filter *.js) { Patch-One $file }
+
+# Plugin frontends ship outside the renderer assets; their screens are UI too.
+$plugins = Join-Path $tmp 'node_modules\room-runtime\server\dist\builtin-plugins'
+if (Test-Path $plugins) {
+  foreach ($file in Get-ChildItem $plugins -Recurse -File -Filter 'app.js') { Patch-One $file }
 }
 
 if ($changed -eq 0) { Fail "No strings replaced. The app version may differ from the dictionary." }
@@ -91,9 +110,10 @@ Write-Host "Patched $changed bundles, removed $brRemoved precompressed copies."
 Write-Host "Switching the app to the patched directory..."
 if (Test-Path $appTree) { Remove-Item $appTree -Recurse -Force }
 Copy-Item $tmp $appTree -Recurse -Force
-$disabled = Join-Path $resources 'app.asar.disabled'
-if (Test-Path $disabled) { Remove-Item $disabled -Force }
-Move-Item $asar $disabled -Force
+if (-not $alreadyPatched) {
+  if (Test-Path $disabled) { Remove-Item $disabled -Force }
+  Move-Item $asar $disabled -Force
+}
 
 Write-Host "Clearing Chromium cache..."
 foreach ($profile in @((Join-Path $env:APPDATA 'Cloudroom'), (Join-Path $env:APPDATA 'cloudroom'))) {
