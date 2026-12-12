@@ -80,6 +80,15 @@ $evaluator = [System.Text.RegularExpressions.MatchEvaluator] {
   return $m.Value
 }
 
+# Whole code fragments that are not plain quoted strings (template literals with
+# interpolation). Exact match only; a version change simply applies none.
+$fragPath = Join-Path $scriptDir 'strings\fragments.json'
+$fragments = @()
+if (Test-Path $fragPath) {
+  $fragDict = [IO.File]::ReadAllText($fragPath, [Text.Encoding]::UTF8) | ConvertFrom-Json
+  foreach ($p in $fragDict.PSObject.Properties) { $fragments += ,@($p.Name, [string]$p.Value) }
+}
+
 $assets = Join-Path $tmp 'node_modules\room-runtime\app\dist\assets'
 if (-not (Test-Path $assets)) { Fail "Renderer assets not found in the asar." }
 
@@ -89,6 +98,9 @@ function Patch-One([System.IO.FileInfo]$file) {
   $text = [IO.File]::ReadAllText($file.FullName, [Text.Encoding]::UTF8)
   $original = $text
   $text = $pattern.Replace($text, $evaluator)
+  foreach ($fragment in $fragments) {
+    if ($text.Contains($fragment[0])) { $text = $text.Replace($fragment[0], $fragment[1]) }
+  }
   if ($text -eq $original) { return }
   [IO.File]::WriteAllText($file.FullName, $text, $utf8)
   $br = Join-Path $file.DirectoryName ($file.Name + '.br')
@@ -102,6 +114,9 @@ foreach ($file in Get-ChildItem $assets -File -Filter *.js) { Patch-One $file }
 $plugins = Join-Path $tmp 'node_modules\room-runtime\server\dist\builtin-plugins'
 if (Test-Path $plugins) {
   foreach ($file in Get-ChildItem $plugins -Recurse -File -Filter 'app.js') { Patch-One $file }
+  # The Loops catalog (template names and descriptions) lives in the plugin server.
+  $loopsServer = Join-Path $plugins 'automations\dist\server.js'
+  if (Test-Path $loopsServer) { Patch-One (Get-Item $loopsServer) }
 }
 
 if ($changed -eq 0) { Fail "No strings replaced. The app version may differ from the dictionary." }
