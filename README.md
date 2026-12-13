@@ -46,6 +46,18 @@ powershell -ExecutionPolicy Bypass -File apply.ps1 -AppDir "D:\Apps\Cloudroom"
 
 Запускайте `apply.ps1` из папки клона. Старая копия репозитория (например, оставшаяся в `C:\Windows\System32\cloudroom-ru-patch`) содержит устаревший словарь и падает на распаковке asar — обновите её `git pull` или склонируйте заново.
 
+## Обновление после автоапдейта
+
+Cloudroom обновляется сам и возвращает английский интерфейс. После обновления
+достаточно одной команды — она подтягивает свежий словарь и применяет патч заново:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File update.cmd
+```
+
+Можно просто дважды кликнуть `update.cmd`. Скрипт делает `git pull --ff-only`,
+затем запускает `apply.ps1`; при ошибке окно останется открытым.
+
 ## Откат
 
 ```powershell
