@@ -1,0 +1,11 @@
+{
+  "No threads": "Нет тредов",
+  "Threads unavailable": "Треды недоступны",
+  "All threads pinned": "Все треды закреплены",
+  "No projects found": "Проекты не найдены",
+  "No projects yet.": "Проектов пока нет.",
+  "Failed to load thread storage": "Не удалось загрузить хранилище треда",
+  "Workspace status unavailable": "Состояние рабочего пространства недоступно",
+  "Failed to load diff": "Не удалось загрузить дифф",
+  "Failed to open terminal": "Не удалось открыть терминал"
+}
